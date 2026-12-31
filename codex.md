@@ -61,6 +61,8 @@ and give the user the direct URL: `https://github.com/caseywalrath/roadway_cost_
 
 ### Generated folders
 
+For DOM test worker startup timeouts, use a worktree-local dependency installation from the lockfile. A junction to OneDrive-hosted dependencies timed out in the performance branch. With local dependencies, the full suite passed using portable Node and `node ./node_modules/vitest/vitest.mjs run --configLoader native --maxWorkers=2`. Check whether `node_modules` is a junction before reinstalling so the shared target is preserved.
+
 `dist-check/` and `__pycache__/` are gitignored. **Leave them in place** — OneDrive denies
 deletion, and there is no reason to delete them. Do not retry cleanup of these folders.
 

@@ -230,48 +230,98 @@ export async function loadStateData(manifest: AppManifest, requestedState: strin
   const bidderItemsByRowKey = bidItemPricesByEvidenceKey;
   const bidderItemsByBidTabItemId = bidItemPricesByContractItemId;
   const contractItemById = new Map(contractItems.map((item) => [item.contractItemId, item]));
-  let bidderPricesPromise: Promise<void> | null = null;
+  const bidderContractById = new Map(bids.map((bid) => [bid.bidId, bid.contractId]));
+  let bidderIndexPromise: Promise<Record<string, string>> | null = null;
+  let legacyBidderPricesPromise: Promise<void> | null = null;
+  const bidderContractPromises = new Map<string, Promise<void>>();
 
-  const ensureBidItemPricesLoaded = (): Promise<void> => {
-    if (!files.bidItemPrices) {
-      return Promise.resolve();
+  const appendBidderPrices = (rawPrices: BidItemPriceRecord[]): void => {
+    for (const rawPrice of rawPrices) {
+      const item = contractItemById.get(rawPrice.contractItemId);
+      const agencyItem = item ? agencyItemById.get(item.agencyItemId) : undefined;
+      const price: BidItemPriceRecord = {
+        ...rawPrice,
+        bidderItemObservationId: rawPrice.bidItemPriceId,
+        bidTabItemId: rawPrice.contractItemId,
+        projectId: rawPrice.contractId,
+        agencyItemCode: agencyItem?.itemCode ?? item?.sourceItemCode ?? "",
+        descriptionRaw: item?.descriptionRaw ?? "",
+        unitRaw: item?.unitRaw ?? "",
+        unitNormalized: item?.unitNormalized ?? "",
+        quantity: item?.quantity ?? 0
+      };
+      bidItemPrices.push(price);
+      appendToMap(bidItemPricesByContractItemId, price.contractItemId, price);
+      appendToMap(
+        bidItemPricesByEvidenceKey,
+        observationShapeKey(
+          price.contractId,
+          price.sourceId,
+          price.agencyItemCode,
+          price.descriptionRaw,
+          price.unitNormalized,
+          price.quantity
+        ),
+        price
+      );
     }
-    if (bidderPricesPromise) {
-      return bidderPricesPromise;
-    }
+  };
 
-    bidderPricesPromise = loadCsvPath(files.bidItemPrices, mapBidItemPrice).then((rawPrices) => {
-      for (const rawPrice of rawPrices) {
-        const item = contractItemById.get(rawPrice.contractItemId);
-        const agencyItem = item ? agencyItemById.get(item.agencyItemId) : undefined;
-        const price: BidItemPriceRecord = {
-          ...rawPrice,
-          bidderItemObservationId: rawPrice.bidItemPriceId,
-          bidTabItemId: rawPrice.contractItemId,
-          projectId: rawPrice.contractId,
-          agencyItemCode: agencyItem?.itemCode ?? item?.sourceItemCode ?? "",
-          descriptionRaw: item?.descriptionRaw ?? "",
-          unitRaw: item?.unitRaw ?? "",
-          unitNormalized: item?.unitNormalized ?? "",
-          quantity: item?.quantity ?? 0
-        };
-        bidItemPrices.push(price);
-        appendToMap(bidItemPricesByContractItemId, price.contractItemId, price);
-        appendToMap(
-          bidItemPricesByEvidenceKey,
-          observationShapeKey(
-            price.contractId,
-            price.sourceId,
-            price.agencyItemCode,
-            price.descriptionRaw,
-            price.unitNormalized,
-            price.quantity
-          ),
-          price
-        );
+  const loadBidderIndex = (): Promise<Record<string, string>> => {
+    bidderIndexPromise ??= (async () => {
+      const response = await fetch(dataUrl(files.bidItemPricesByContract!));
+      if (!response.ok) {
+        throw new Error(`Could not load bidder-price index: ${response.status} ${response.statusText}`);
       }
+      const index: unknown = await response.json();
+      if (!index || typeof index !== "object" || !("schemaVersion" in index) || index.schemaVersion !== 1
+        || !("contracts" in index) || !index.contracts || typeof index.contracts !== "object" || Array.isArray(index.contracts)
+        || Object.values(index.contracts).some((path) => typeof path !== "string" || !path)) {
+        throw new Error("The bidder-price index is invalid.");
+      }
+      return index.contracts as Record<string, string>;
+    })().catch((error: unknown) => {
+      bidderIndexPromise = null;
+      throw error;
     });
-    return bidderPricesPromise;
+    return bidderIndexPromise;
+  };
+
+  const ensureBidItemPricesLoaded = (contractId: string): Promise<void> => {
+    if (!contractId || !contractById.has(contractId)) {
+      return Promise.reject(new Error("Select a valid contract before loading bidder prices."));
+    }
+    if (!bidsByContractId.has(contractId)) return Promise.resolve();
+    if (!files.bidItemPricesByContract) {
+      if (!files.bidItemPrices) return Promise.resolve();
+      legacyBidderPricesPromise ??= loadCsvPath(files.bidItemPrices, mapBidItemPrice)
+        .then(appendBidderPrices)
+        .catch((error: unknown) => {
+          legacyBidderPricesPromise = null;
+          throw error;
+        });
+      return legacyBidderPricesPromise;
+    }
+    const existing = bidderContractPromises.get(contractId);
+    if (existing) return existing;
+    const promise = (async () => {
+      const index = await loadBidderIndex();
+      const path = Object.prototype.hasOwnProperty.call(index, contractId) ? index[contractId] : undefined;
+      if (!path) return;
+      const rawPrices = await loadCsvPath(path, mapBidItemPrice);
+      // Reject the complete partition before adding any rows to the shared maps.
+      if (rawPrices.some((price) => price.contractId !== contractId
+        || contractItemById.get(price.contractItemId)?.contractId !== contractId
+        || bidderContractById.get(price.bidId) !== contractId)) {
+        throw new Error(`Bidder-price partition contains rows outside contract ${contractId}.`);
+      }
+      appendBidderPrices(rawPrices);
+    })().catch((error: unknown) => {
+      bidderContractPromises.delete(contractId);
+      throw error;
+    });
+    bidderContractPromises.set(contractId, promise);
+    return promise;
   };
 
   const canonicalById = new Map(

@@ -82,6 +82,10 @@ One bidder-specific price for one contract item.
 
 Blank/unselected alternate prices have no price row; the contract item remains present.
 
+The canonical table remains committed for import, audit, and validation. States can also declare `files.bidItemPricesByContract`, pointing to generated `bid_item_prices_by_contract/index.json`. The index has `schemaVersion: 1` and a `contracts` object mapping each contract ID with prices to its data-root-relative CSV path. Each file has the same columns as the canonical table and contains only that contract's rows; filenames are SHA-256 hashes of the contract IDs. An absent contract key means that contract has no bidder-price rows.
+
+`scripts/build_bidder_price_partitions.py` generates these ignored files before Vite development serving and builds. The loader validates the requested contract and item/bid relationships before adding a complete partition to its arrays and lookup maps. An index or partition request failure is reported and can be retried. Older manifests without the index path use their aggregate `bidItemPrices` file.
+
 ### `agency_items.csv`
 
 Stable agency item identity.

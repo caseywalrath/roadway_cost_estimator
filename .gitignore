@@ -7,3 +7,4 @@ npm-debug.log*
 tmp/
 __pycache__/
 data/raw/
+public/data/states/*/bid_item_prices_by_contract/

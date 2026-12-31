@@ -23,6 +23,7 @@ import {
 } from "../matching/buildEvidenceResult";
 import { getEvidenceLocationDisplayValues } from "../matching/projectLocation";
 import { renderItemPriceHistory } from "./renderItemPriceHistory";
+import { EVIDENCE_PAGE_SIZE, getEvidencePage } from "./evidencePagination";
 
 export function renderResults(
   result: EvidenceResult,
@@ -41,7 +42,8 @@ export function renderResults(
   addToProjectPanelHtml: string,
   itemPriceHistoryResult: ItemPriceHistoryResult,
   annualInflationAdjustedPriceSet: AnnualInflationAdjustedPriceSet | null,
-  adjacentItems: { previous: { id: string; code: string; description: string } | null; next: { id: string; code: string; description: string } | null } | null = null
+  adjacentItems: { previous: { id: string; code: string; description: string } | null; next: { id: string; code: string; description: string } | null } | null = null,
+  evidencePage = 0
 ): string {
   const displayedSummaryStats = inflationAdjustmentEnabled
     ? inflationAdjustedSummary?.summaryStats ?? includedSummaryStats
@@ -57,7 +59,7 @@ export function renderResults(
   return `
     <section class="results-panel">
       ${renderItemPriceHistory(itemPriceHistoryResult, data.stateConfig, inflationAdjustmentEnabled, annualInflationAdjustedPriceSet, itemSearchCollapsed, hasProjectEvidence ? null : adjacentItems)}
-      ${hasProjectEvidence ? renderEvidenceTable(result, filtersExpanded, itemSearchCollapsed, excludedSummaryRowIds, includedRowCount, visibleExcludedCount, inflationAdjustedPriceSet, data, adjacentItems) : ""}
+      ${hasProjectEvidence ? renderEvidenceTable(result, filtersExpanded, itemSearchCollapsed, excludedSummaryRowIds, includedRowCount, visibleExcludedCount, inflationAdjustedPriceSet, data, adjacentItems, evidencePage) : ""}
       ${renderUnitPriceSummaryPanel(
         displayedStats,
         result.filteredRows.length,
@@ -88,7 +90,8 @@ function renderEvidenceTable(
   visibleExcludedCount: number,
   inflationAdjustedPriceSet: InflationAdjustedPriceSet | null,
   data: AppData,
-  adjacentItems: { previous: { id: string; code: string; description: string } | null; next: { id: string; code: string; description: string } | null } | null
+  adjacentItems: { previous: { id: string; code: string; description: string } | null; next: { id: string; code: string; description: string } | null } | null,
+  evidencePage: number
 ): string {
   if (!result.query.itemCode) {
     return `
@@ -98,12 +101,31 @@ function renderEvidenceTable(
     `;
   }
 
+  const page = getEvidencePage(result.filteredRows.length, evidencePage);
+  const pageRows = result.filteredRows.slice(page.start, page.end);
+  const pagination = result.filteredRows.length > 0 ? renderEvidencePagination(result.filteredRows.length, page) : "";
+
   return `
     <section class="panel-block panel-block--table">
       ${renderMatchingProjectsHeader(result, itemSearchCollapsed, includedRowCount, adjacentItems)}
       ${renderEvidenceControls(result, filtersExpanded, visibleExcludedCount, data)}
-      ${result.filteredRows.length === 0 ? renderEmptyTableMessage() : renderTable(result.filteredRows, result.sort, excludedSummaryRowIds, inflationAdjustedPriceSet, data)}
+      ${pagination}
+      ${result.filteredRows.length === 0 ? renderEmptyTableMessage() : renderTable(pageRows, result.sort, excludedSummaryRowIds, inflationAdjustedPriceSet, data)}
+      ${page.pageCount > 1 ? pagination : ""}
     </section>
+  `;
+}
+
+function renderEvidencePagination(totalRows: number, page: ReturnType<typeof getEvidencePage>): string {
+  return `
+    <div class="evidence-pagination" data-evidence-pagination tabindex="-1" role="group" aria-label="Matching projects pages">
+      <p class="evidence-page-count">Showing ${formatNumber(page.start + 1)}–${formatNumber(page.end)} of ${formatNumber(totalRows)} matching rows</p>
+      ${page.pageCount > 1 ? `<div class="evidence-page-actions">
+        <button type="button" class="secondary-button" data-evidence-page="${Math.max(0, page.page - 1)}" ${page.page === 0 ? "disabled" : ""}>Previous ${EVIDENCE_PAGE_SIZE}</button>
+        <span>Page ${formatNumber(page.page + 1)} of ${formatNumber(page.pageCount)}</span>
+        <button type="button" class="secondary-button" data-evidence-page="${Math.min(page.pageCount - 1, page.page + 1)}" ${page.page === page.pageCount - 1 ? "disabled" : ""}>Next ${EVIDENCE_PAGE_SIZE}</button>
+      </div>` : ""}
+    </div>
   `;
 }
 

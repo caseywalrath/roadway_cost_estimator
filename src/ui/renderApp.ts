@@ -76,6 +76,7 @@ import {
 } from "./renderProjectWorkspace";
 import type { PendingDuplicateProjectLine, ProjectManagerFilters, ProjectMetadataEditorView } from "./renderProjectWorkspace";
 import { readEvidenceFiltersFromForm, renderResults } from "./renderResults";
+import { getEvidencePage } from "./evidencePagination";
 import { readItemPriceHistoryFiltersFromForm } from "./renderItemPriceHistory";
 import { renderSourceReview } from "./renderSourceReview";
 import { mountPageStickyTableHeaders } from "./pageStickyTableHeaders";
@@ -96,6 +97,7 @@ import { planningAlternativeToProject, type CatalogEntry } from "../planning/toP
 type AppView = "explorer" | "project" | "planning" | "sourceReview";
 
 const PLANNING_STATES = new Set(["CO"]);
+const appRenderSessions = new WeakMap<HTMLElement, symbol>();
 type ProjectSubview = "workspace" | "manager";
 type SaveStatus = "idle" | "saving" | "saved" | "failed";
 type PendingFocus =
@@ -139,6 +141,8 @@ export async function renderApp(
   onStateChange: (stateCode: string, initialView?: "explorer" | "project") => void,
   initialView: "explorer" | "project" = "explorer"
 ): Promise<void> {
+  const appRenderSession = Symbol();
+  appRenderSessions.set(root, appRenderSession);
   const emptyQuery: SearchQuery = {
     state: data.stateConfig.code,
     agencyId: data.stateConfig.defaultAgencyId,
@@ -160,6 +164,10 @@ export async function renderApp(
   let query = { ...emptyQuery };
   let evidenceFilters = createDefaultEvidenceFilters(query);
   let evidenceSort = createDefaultEvidenceSort();
+  let evidencePage = 0;
+  let evidencePageContext = "";
+  let detailLoadError: string | null = null;
+  let detailLoadRequest = 0;
   let itemPriceHistoryFilters = createDefaultItemPriceHistoryFilters();
   let itemPriceHistorySort = createDefaultItemPriceHistorySort();
   let projectSort = createDefaultProjectSort();
@@ -218,6 +226,13 @@ export async function renderApp(
 
   function render(): void {
     const result = buildEvidenceResult(data, query, evidenceFilters, evidenceSort);
+    const nextPageContext = JSON.stringify([result.query.agencyItemId, result.query.itemCode, result.filters, result.sort]);
+    if (nextPageContext !== evidencePageContext) {
+      evidencePage = 0;
+      evidencePageContext = nextPageContext;
+      detailLoadError = null;
+    }
+    evidencePage = getEvidencePage(result.filteredRows.length, evidencePage).page;
     const itemPriceHistoryResult = buildItemPriceHistoryResult(data, result.query, itemPriceHistoryFilters, itemPriceHistorySort);
     const annualInflationAdjustedPriceSet = inflationAdjustmentEnabled
       ? buildAnnualInflationAdjustedPriceSet(itemPriceHistoryResult.filteredRows, data.inflationIndexByPeriod)
@@ -280,6 +295,7 @@ export async function renderApp(
         </header>
 
         ${projectStorageWarning ? `<p class="storage-warning">${escapeHtml(projectStorageWarning)}</p>` : ""}
+        ${detailLoadError ? `<p class="storage-warning" role="alert">${escapeHtml(detailLoadError)}</p>` : ""}
 
         ${activeView === "explorer" ? `
             <section class="workspace-grid ${itemSearchCollapsed ? "workspace-grid--item-search-collapsed" : ""}">
@@ -301,7 +317,8 @@ export async function renderApp(
                 addToProjectPanelHtml,
                 itemPriceHistoryResult,
                 annualInflationAdjustedPriceSet,
-                adjacentItems
+                adjacentItems,
+                evidencePage
               )}
             </section>
           ` : activeView === "planning"
@@ -422,6 +439,7 @@ export async function renderApp(
       const nextQuery = readQueryFromForm(form, query);
       if (nextQuery.agencyItemId !== query.agencyItemId) projectOrigin = null;
       query = nextQuery;
+      evidencePage = 0;
       evidenceFilters = createDefaultEvidenceFilters(query);
       evidenceSort = createDefaultEvidenceSort();
       itemPriceHistoryFilters = createDefaultItemPriceHistoryFilters();
@@ -598,22 +616,47 @@ export async function renderApp(
       });
     });
 
+    root.querySelectorAll<HTMLButtonElement>("[data-evidence-page]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextPage = Number(button.dataset.evidencePage);
+        if (!Number.isInteger(nextPage) || button.disabled) return;
+        if (evidenceFilterDebounceTimer !== null && evidenceFiltersForm) {
+          applyEvidenceFiltersFromForm(evidenceFiltersForm);
+          return;
+        }
+        cancelEvidenceFilterUpdate();
+        evidencePage = getEvidencePage(result.filteredRows.length, nextPage).page;
+        selectedBidderDetailKey = null;
+        render();
+        const pagination = root.querySelector<HTMLElement>("[data-evidence-pagination]");
+        pagination?.focus({ preventScroll: true });
+        pagination?.scrollIntoView({ block: "nearest" });
+      });
+    });
+
     root.querySelectorAll<HTMLButtonElement>("[data-bidder-detail-key]").forEach((button) => {
       button.addEventListener("click", async () => {
-        await data.ensureBidItemPricesLoaded();
-        selectedBidderDetailKey = button.dataset.bidderDetailKey ?? null;
-        selectedSourceProjectId = null;
-        render();
+        const detailKey = button.dataset.bidderDetailKey ?? "";
+        const row = result.filteredRows.find((candidate) => candidate.bidderDetailKey === detailKey);
+        const contractId = row?.project?.projectId;
+        if (!contractId) return;
+        await loadContractDetail(button, contractId, () => {
+          selectedBidderDetailKey = detailKey;
+          selectedSourceProjectId = null;
+        });
       });
     });
 
     root.querySelectorAll<HTMLButtonElement>("[data-source-project-id]").forEach((button) => {
-      button.addEventListener("click", () => {
-        activeView = "sourceReview";
-        selectedSourceProjectId = button.dataset.sourceProjectId ?? null;
-        selectedBidderDetailKey = null;
-        pendingFocus = "sourceDetail";
-        render();
+      button.addEventListener("click", async () => {
+        const contractId = button.dataset.sourceProjectId;
+        if (!contractId) return;
+        await loadContractDetail(button, contractId, () => {
+          activeView = "sourceReview";
+          selectedSourceProjectId = contractId;
+          selectedBidderDetailKey = null;
+          pendingFocus = "sourceDetail";
+        });
       });
     });
 
@@ -628,11 +671,13 @@ export async function renderApp(
 
     root.querySelectorAll<HTMLButtonElement>("[data-bid-tab-project-id]").forEach((button) => {
       button.addEventListener("click", async () => {
-        await data.ensureBidItemPricesLoaded();
-        selectedSourceProjectId = button.dataset.bidTabProjectId ?? null;
-        selectedBidderDetailKey = null;
-        pendingFocus = "sourceDetail";
-        render();
+        const contractId = button.dataset.bidTabProjectId;
+        if (!contractId) return;
+        await loadContractDetail(button, contractId, () => {
+          selectedSourceProjectId = contractId;
+          selectedBidderDetailKey = null;
+          pendingFocus = "sourceDetail";
+        });
       });
     });
 
@@ -962,6 +1007,30 @@ export async function renderApp(
     });
   }
 
+  async function loadContractDetail(button: HTMLButtonElement, contractId: string, onLoaded: () => void): Promise<void> {
+    const request = ++detailLoadRequest;
+    const detailContext = () => JSON.stringify([activeView, selectedSourceProjectId, itemSearchCollapsed, evidencePageContext, evidencePage]);
+    const requestedContext = detailContext();
+    const isCurrentRequest = () => request === detailLoadRequest
+      && appRenderSessions.get(root) === appRenderSession
+      && root.querySelector<HTMLSelectElement>("#state-selector")?.value === data.stateConfig.code
+      && detailContext() === requestedContext;
+    detailLoadError = null;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = "Loading bidder prices…";
+    try {
+      await data.ensureBidItemPricesLoaded(contractId);
+      if (!isCurrentRequest()) return;
+      onLoaded();
+      render();
+    } catch (error) {
+      if (!isCurrentRequest()) return;
+      detailLoadError = `Could not load bidder prices. ${error instanceof Error ? error.message : String(error)} Try opening the detail again.`;
+      render();
+    }
+  }
+
   function scheduleEvidenceFilterUpdate(form: HTMLFormElement, delay: number): void {
     if (evidenceFilterDebounceTimer !== null) {
       window.clearTimeout(evidenceFilterDebounceTimer);
@@ -979,6 +1048,7 @@ export async function renderApp(
 
   function applyEvidenceFiltersFromForm(form: HTMLFormElement, preserveFocus = true): void {
     cancelEvidenceFilterUpdate();
+    if (!root.contains(form)) return;
     const validationMessage = validateEvidenceFilterRanges(form);
     const validationElement = form.querySelector<HTMLElement>("#evidence-filter-validation");
     if (validationMessage) {
@@ -989,10 +1059,16 @@ export async function renderApp(
       return;
     }
 
+    if (validationElement) {
+      validationElement.textContent = "";
+      validationElement.hidden = true;
+    }
+    const nextFilters = readEvidenceFiltersFromForm(form, evidenceFilters);
+    if (JSON.stringify(nextFilters) === JSON.stringify(evidenceFilters)) return;
     if (preserveFocus) {
       pendingEvidenceFilterFocus = captureEvidenceFilterFocus(form);
     }
-    evidenceFilters = readEvidenceFiltersFromForm(form, evidenceFilters);
+    evidenceFilters = nextFilters;
     selectedBidderDetailKey = null;
     selectedSourceProjectId = null;
     evidenceFiltersExpanded = true;
@@ -1340,6 +1416,7 @@ export async function renderApp(
         cancelEvidenceFilterUpdate();
         projectOrigin = { projectId: activeProject!.projectId, lineItemId, agencyItemId: lineItem.agencyItemId };
         query = createFreshCatalogExplorerQuery(emptyQuery, lineItem);
+        evidencePage = 0;
         evidenceFilters = createDefaultEvidenceFilters(query);
         evidenceSort = createDefaultEvidenceSort();
         itemPriceHistoryFilters = createDefaultItemPriceHistoryFilters();
