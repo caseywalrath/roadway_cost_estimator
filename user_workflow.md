@@ -172,7 +172,9 @@ How to use it:
 
 ## 6. Review the Unit Price Summary
 
-The user checks the Unit Price Summary panel after reviewing table rows. Rows checked in `Exclude from Summary` stay visible in Matching Projects but are removed from the summary statistics.
+Matching Projects shows up to 100 rows per page. Use Previous 100 and Next 100 to review the remaining rows. The count shows the displayed range and total matches. Changing the search, filters, or sort returns to the first page. Summary statistics and Download CSV use all filtered rows across every page.
+
+The user checks the Unit Price Summary panel after reviewing table rows. Rows checked in `Exclude from Summary` stay visible in Matching Projects but are removed from the summary statistics. Exclusions persist when changing pages. Bidder and source detail load prices only for the selected contract; a failed load displays an error and can be retried by reopening the detail.
 
 The user can turn on `Inflation Adjustment` in the Unit Price Summary header to recalculate awarded bid, average bid, and engineer estimate summary statistics with loaded FHWA National Highway Construction Cost Index values. When it is on, Matching Projects displays available adjusted unit prices below their original values, even when both display as the same dollar amount. Missing index data is labeled as unavailable.
 

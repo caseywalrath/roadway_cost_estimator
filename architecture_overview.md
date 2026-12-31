@@ -21,7 +21,11 @@ The app is an evidence browser and limited local project workspace. It is not an
 - Browser project storage: IndexedDB database `roadway-cost-estimator`, with independent Project, settings, revision, and migration-backup stores.
 - Browser Planning storage: IndexedDB database `roadway-cost-estimator-planning-v2` (stores `projects` and `meta`), separate from Project storage.
 
-The schema-v2 loader reads the manifest, loads only the selected state's core tables, builds relationship maps, and defers `bid_item_prices.csv` until a bidder or source-detail view is opened.
+The schema-v2 loader reads the manifest, loads only the selected state's core tables, and builds relationship maps. Bidder and source-detail views request prices for their contract only. Vite generates ignored `bid_item_prices_by_contract/index.json` and contract CSVs from each canonical `bid_item_prices.csv` before development serving or production builds. The optional manifest `bidItemPricesByContract` path identifies the index; older manifests retain aggregate-file compatibility. Successful contract loads are cached for the active state, concurrent requests share a promise, and failed requests can be retried without retaining partial rows.
+
+Matching Projects renders 100 evidence rows per page. Paging affects only table rendering: filters, sorting, summary statistics, exclusions, inflation calculations, bidder lookup, and CSV export use the complete filtered result. New searches and changes to filters or sorting return to the first page; exclusions persist across pages.
+
+Measured browser loading, retained heap, and search comparisons are recorded in `docs/browser_performance.md`. `scripts/benchmark_browser.cjs` reproduces the UI, resource, and memory measurements against a production preview.
 
 Optional state partitions may also declare `item_price_summaries.csv` for non-contract period aggregates and `item_taxonomy_memberships.csv` for explicit item-to-section relationships. These are loaded into dedicated `AppData` arrays/maps and remain separate from contract observations; existing states omit both files without changing behavior.
 

@@ -21,6 +21,8 @@ export interface StateDataFiles {
   contractItems: string;
   bids: string;
   bidItemPrices?: string;
+  /** Generated contract-to-CSV index; loaded only when bidder detail is requested. */
+  bidItemPricesByContract?: string;
   agencyItems: string;
   agencyItemVersions: string;
   itemTaxonomy: string;
@@ -427,7 +429,7 @@ export interface AppData {
   contractItemsByContractId: Map<string, ContractItemRecord[]>;
   bidItemPricesByContractItemId: Map<string, BidItemPriceRecord[]>;
   bidItemPricesByEvidenceKey: Map<string, BidItemPriceRecord[]>;
-  ensureBidItemPricesLoaded: () => Promise<void>;
+  ensureBidItemPricesLoaded: (contractId: string) => Promise<void>;
   projects: ContractRecord[];
   projectById: Map<string, ContractRecord>;
   specSections: ItemTaxonomyRecord[];

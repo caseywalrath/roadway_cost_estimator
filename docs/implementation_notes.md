@@ -57,6 +57,10 @@ If a source reports **Review required**, inspect the official index and the tech
 
 ## Local Commands
 
+Vite's `contract-bidder-price-partitions` plugin runs `scripts/build_bidder_price_partitions.py` before serving or building. Python must be available through `PYTHON` or `python` on PATH. The script preserves canonical bidder CSV fields and rows while generating ignored per-contract CSVs and indexes in `public/data/states/{state}/bid_item_prices_by_contract/`. Regenerate after importing new bidder data; a new Vite start/build does this automatically. A standalone static server requires already generated files.
+
+Matching Projects uses 100-row pages. The renderer slices only the displayed table rows; calculations and CSV exports retain the full filtered set. Contract-price loading and pagination are covered by loader, generator, and renderer tests. `scripts/benchmark_browser.cjs <output.json>` measures three fresh-context loads and repeat reloads per state, seven searches per case, and bidder-detail memory. It requires Playwright and Chromium; `PLAYWRIGHT_MODULE`, `BROWSER_EXECUTABLE`, and `BENCHMARK_URL` can select local tooling and the production preview URL. Process-memory snapshots use Windows PowerShell. These localhost measurements do not represent production network performance.
+
 The canonical local commands for the Codex sandbox/OneDrive/portable-Node environment — and
 which check to run for which kind of change — live in `codex.md` ("Canonical Local Commands"
 and "Verification By Change Type"). Use those directly; the naive `npm run ...` forms are
